@@ -1,0 +1,1344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>CashHunt — Telegram Mini WebApp</title>
+<!--
+  CashHunt Single-file WebApp (User panel for Telegram Mini WebApp + Admin Panel for browser)
+  - Replace firebaseConfig placeholder with your Firebase config
+  - Replace CLOUD_FUNCTION_* URLs with your server endpoints (for secure checks)
+  - This file intentionally keeps logic client-side for demo; move sensitive checks to server for production
+-->
+<style>
+  /* Basic reset */
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; }
+  :root{
+    --bg:#0f1724;
+    --card:#0b1220;
+    --muted:#94a3b8;
+    --accent:#10b981;
+    --accent-2:#f59e0b;
+    --glass: rgba(255,255,255,0.03);
+    --danger:#ef4444;
+  }
+  body{ background:linear-gradient(180deg,#071028 0%, #07162a 100%); color:#e6eef8; min-height:100vh; padding:18px; }
+  .container{ max-width:1100px; margin:0 auto; display:grid; gap:18px; grid-template-columns:1fr; }
+  .topbar{ display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .card{ background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius:14px; padding:16px; box-shadow: 0 6px 18px rgba(2,6,23,0.6); }
+  .profile-left{ display:flex; align-items:center; gap:12px; }
+  .avatar{ width:48px; height:48px; border-radius:50%; overflow:hidden; background:linear-gradient(135deg,var(--accent), #06b6d4); display:flex; align-items:center; justify-content:center; font-weight:700;}
+  .coins{ display:flex; gap:12px; align-items:center; font-weight:700; }
+  .level-badge{ background:linear-gradient(90deg,var(--accent),var(--accent-2)); color:#051223; padding:6px 10px; border-radius:999px; font-weight:700; }
+  .grid-2{ display:grid; grid-template-columns:1fr 380px; gap:16px; }
+  .farming { padding:12px; border-radius:12px; }
+  .progress { height:14px; background: rgba(255,255,255,0.06); border-radius:999px; overflow:hidden; margin-top:12px; }
+  .progress > i{ height:100%; display:block; background: linear-gradient(90deg,var(--accent),#34d399); width:0%; transition:width 600ms linear;}
+  .btn{ padding:10px 14px; background:linear-gradient(90deg,#0ea5a4,#06b6d4); color:#042026; border-radius:10px; font-weight:700; border:none; cursor:pointer; }
+  .btn.ghost{ background:transparent; color:var(--accent); border:1px solid rgba(255,255,255,0.04); }
+  .btn.danger{ background:linear-gradient(90deg,#ef4444,#f97316); color:white; }
+  .muted{ color:var(--muted); font-size:13px; }
+  .tasks-list{ display:grid; gap:10px; margin-top:10px; }
+  .task{ display:flex; justify-content:space-between; align-items:center; padding:10px; border-radius:10px; background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.02)); }
+  .tabs{ display:flex; gap:8px; margin-top:12px; }
+  .tab{ padding:8px 10px; border-radius:8px; background:transparent; border:1px solid rgba(255,255,255,0.04); cursor:pointer; }
+  .tab.active{ background:linear-gradient(90deg, rgba(255,255,255,0.03), rgba(255,255,255,0.02)); border:1px solid rgba(255,255,255,0.06); }
+  .center-screen{ display:flex; justify-content:center; align-items:center; min-height:220px; border-radius:12px; }
+  /* Leaf coin animation overlay */
+  .overlay-anim{ position:fixed; top:0; left:0; width:100%; height:100%; pointer-events:none; overflow:hidden; z-index:5000; }
+  .leaf{ position:absolute; width:28px; height:28px; opacity:0.95; transform-origin:center; animation:fall 4s linear infinite; }
+  @keyframes fall{
+    0%{ transform:translateY(-10vh) rotate(0) translateX(0); opacity:0 }
+    10%{ opacity:1 }
+    100%{ transform:translateY(110vh) rotate(720deg) translateX(100px); opacity:0.9 }
+  }
+  /* Level up popup */
+  .level-popup{ position:fixed; left:50%; top:20%; transform:translateX(-50%) scale(0.95); background:linear-gradient(90deg,#06b6d4,#06b6d4); color:#051223; padding:20px; border-radius:12px; z-index:8000; display:none; box-shadow: 0 14px 40px rgba(2,6,23,0.6); }
+  .confetti{ width:100%; height:10px; }
+  /* Admin panel layout */
+  .admin-panel{ padding:14px; border-radius:12px; background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.02)); }
+  .form-row{ display:flex; gap:8px; align-items:center; margin-top:8px; }
+  input, select, textarea{ background:transparent; border:1px solid rgba(255,255,255,0.04); padding:8px 10px; border-radius:8px; color:inherit; }
+  table{ width:100%; border-collapse:collapse; margin-top:8px; }
+  th, td{ text-align:left; padding:8px; border-bottom:1px dashed rgba(255,255,255,0.03); font-size:13px; }
+  .small{ font-size:13px; color:var(--muted); }
+  .right{ text-align:right; }
+  .mobile-hide{ display:block; }
+  @media (max-width:900px){
+    .grid-2{ grid-template-columns:1fr; }
+    .mobile-hide{ display:none; }
+  }
+
+  /* Loading anim */
+  .loading{ display:inline-block; width:64px; height:8px; background:linear-gradient(90deg, rgba(255,255,255,0.06), rgba(255,255,255,0.14)); border-radius:8px; overflow:hidden; position:relative; }
+  .loading:after{ content:""; position:absolute; left:-40%; top:0; height:100%; width:40%; background:linear-gradient(90deg, rgba(255,255,255,0.1), rgba(255,255,255,0.2)); animation:load 1.8s infinite; }
+  @keyframes load{ to{ left:100% } }
+
+  /* small helpers */
+  .small-ghost{ font-size:12px; color:var(--muted); }
+  .center{text-align:center}
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Topbar / Overlay layout -->
+  <div class="topbar card">
+    <div class="profile-left">
+      <div class="avatar" id="avatarEl">U</div>
+      <div>
+        <div id="displayName">Guest</div>
+        <div class="small muted" id="userIdSmall">ID: -</div>
+      </div>
+    </div>
+
+    <div class="coins">
+      <div class="small muted">Total Coins</div>
+      <div class="level-badge" id="totalCoins">0 ⮕</div>
+    </div>
+  </div>
+
+  <!-- Main grid -->
+  <div id="userPanelArea">
+    <!-- User UI (shown only inside Telegram Mini WebApp) -->
+    <div class="grid-2">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-weight:800; font-size:18px;">Dashboard</div>
+            <div class="muted">Welcome to CashHunt — earn coins & withdraw</div>
+          </div>
+          <div class="small-ghost">Dark theme • Mobile first</div>
+        </div>
+
+        <!-- Farming section -->
+        <div class="farming card" style="margin-top:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div>
+              <div style="font-weight:800;">Auto Farming</div>
+              <div class="muted">Start Farming → <span id="settingDurationText">24h</span> → <span id="settingRateText">100</span> coins/min</div>
+            </div>
+            <div style="text-align:right">
+              <button id="startFarmBtn" class="btn">Start Farming</button>
+              <button id="claimFarmBtn" class="btn ghost" style="margin-left:8px;" disabled>Claim</button>
+            </div>
+          </div>
+
+          <div class="progress" aria-hidden="true">
+            <i id="farmProgress"></i>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-top:8px;">
+            <div class="muted">Progress</div>
+            <div class="muted" id="farmTimeLeft">00:00:00</div>
+          </div>
+        </div>
+
+        <!-- Tasks -->
+        <div style="margin-top:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="font-weight:800;">Tasks</div>
+            <div class="tabs">
+              <div class="tab active" data-tab="tasks">Tasks</div>
+              <div class="tab" data-tab="spin">Spin</div>
+              <div class="tab" data-tab="scratch">Scratch</div>
+            </div>
+          </div>
+
+          <div id="tasksTabContent" style="margin-top:10px;">
+            <div class="tasks-list" id="tasksList">
+              <!-- Tasks injected here -->
+            </div>
+          </div>
+
+          <div id="spinTabContent" style="display:none; margin-top:10px;">
+            <div class="center-screen card">
+              <div style="width:100%;">
+                <div style="font-weight:800; margin-bottom:6px;">Daily Spin 🎡</div>
+                <div class="muted">One spin every 24 hours. Click to spin!</div>
+                <div style="display:flex; justify-content:center; margin-top:12px;">
+                  <button id="spinBtn" class="btn">Spin</button>
+                </div>
+                <div class="muted center" style="margin-top:12px;">Result: <span id="spinResult">—</span></div>
+                <div class="muted center" id="spinTimer">Next spin in: —</div>
+              </div>
+            </div>
+          </div>
+
+          <div id="scratchTabContent" style="display:none; margin-top:10px;">
+            <div class="center-screen card">
+              <div style="width:100%;">
+                <div style="font-weight:800; margin-bottom:6px;">Scratch to Win 🪄</div>
+                <div class="muted">One scratch every 24 hours. Scratch to reveal reward.</div>
+                <div style="display:flex; justify-content:center; margin-top:12px;">
+                  <button id="scratchBtn" class="btn">Scratch</button>
+                </div>
+                <div class="muted center" id="scratchResult">Result: —</div>
+                <div class="muted center" id="scratchTimer">Next scratch in: —</div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Referral + Exchange -->
+        <div style="display:flex; gap:10px; margin-top:12px;">
+          <div class="card" style="flex:1; padding:12px;">
+            <div style="font-weight:800;">Referral</div>
+            <div class="muted">Invite friends and earn</div>
+            <div style="margin-top:8px;">
+              <input id="referralLink" readonly style="width:100%;"/>
+              <div class="small muted" style="margin-top:6px;">Referral history</div>
+              <div id="refHistory" style="margin-top:6px; max-height:120px; overflow:auto;"></div>
+            </div>
+          </div>
+
+          <div class="card" style="width:330px;">
+            <div style="font-weight:800;">Exchange & Withdrawal</div>
+            <div class="muted">Convert coins to USD/USDT</div>
+            <div style="margin-top:8px;">
+              <div class="form-row">
+                <input id="exchangeAmount" placeholder="Coins to convert" />
+                <select id="exchangeTo"><option value="USD">USD</option><option value="USDT">USDT</option></select>
+              </div>
+              <div class="form-row">
+                <button id="convertBtn" class="btn">Convert</button>
+                <button id="withdrawBtn" class="btn ghost">Withdraw</button>
+              </div>
+              <div class="muted small" id="withdrawMessage" style="margin-top:8px;"></div>
+              <div style="margin-top:8px;">
+                <div class="small muted">Withdrawal history</div>
+                <div id="withdrawHistory" style="max-height:120px; overflow:auto; margin-top:6px;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Right column -->
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-weight:800;">Profile</div>
+            <div class="muted">Telegram profile & stats</div>
+          </div>
+          <div class="muted small">Mobile • Mini WebApp</div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div style="display:flex; gap:10px; align-items:center;">
+            <div style="width:78px;">
+              <div class="avatar" id="profilePicBig">U</div>
+            </div>
+            <div style="flex:1;">
+              <div id="profileName" style="font-weight:800;">Guest</div>
+              <div class="muted">Coins: <span id="profileCoins">0</span> • Level: <span id="profileLevel">1</span></div>
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="font-weight:700;">Daily Check ✅</div>
+            <div class="muted">Claim daily streak rewards (7 day cycle)</div>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <button id="dailyCheckBtn" class="btn">Daily Check</button>
+              <div class="muted small" id="dailyStreak">Streak: 0 / 7</div>
+            </div>
+          </div>
+
+          <div style="margin-top:12px;">
+            <div style="font-weight:700;">Tasks Control</div>
+            <div class="muted small">Admin-controlled tasks appear here.</div>
+            <div style="margin-top:8px;">
+              <div id="ytTaskDiv" style="display:none;">
+                <input id="ytKeyInput" placeholder="Enter YouTube KEY from admin" />
+                <button id="ytClaimBtn" class="btn ghost">Claim</button>
+              </div>
+              <div id="tgTaskDiv" style="margin-top:8px;"></div>
+              <div id="watchAdsDiv" style="margin-top:8px;"></div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+    <!-- Level-up popup -->
+    <div class="level-popup" id="levelPopup">
+      <div style="font-weight:900; font-size:18px;">LEVEL UP! 🎉</div>
+      <div class="muted small" id="levelPopupText">You reached level X</div>
+    </div>
+
+  </div>
+
+  <!-- Admin Panel (shown when NOT inside Telegram WebApp) -->
+  <div id="adminPanelArea" style="display:none;">
+    <div class="admin-panel card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <div style="font-weight:900; font-size:18px;">Admin Panel (Browser)</div>
+          <div class="muted small">Only available outside Telegram Mini WebApp</div>
+        </div>
+        <div class="small muted">Admin-only features</div>
+      </div>
+
+      <!-- Login -->
+      <div id="adminLogin" style="margin-top:12px;">
+        <div style="font-weight:700;">Login</div>
+        <div class="muted small">Enter admin credentials (don't autofill)</div>
+        <div class="form-row">
+          <input id="adminEmail" placeholder="Admin Email" />
+          <input id="adminPassword" placeholder="Password" type="password" />
+          <button id="adminLoginBtn" class="btn">Login</button>
+        </div>
+      </div>
+
+      <div id="adminControls" style="display:none; margin-top:12px;">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <div style="flex:1">
+            <div style="font-weight:800;">Settings</div>
+            <div class="muted small">Farming rate & duration, conversion rates, rewards</div>
+            <div style="margin-top:8px;">
+              <div class="form-row">
+                <label class="small muted">Duration (mins)</label>
+                <input id="adminDuration" type="number" />
+                <label class="small muted">Rate (coins/min)</label>
+                <input id="adminRate" type="number" />
+                <button id="saveSettingsBtn" class="btn ghost">Save</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div style="display:flex; gap:10px;">
+            <div style="flex:1;">
+              <div style="font-weight:800;">Tasks (admin)</div>
+              <div class="muted small">Add / Remove tasks</div>
+              <div style="margin-top:8px;">
+                <input id="taskName" placeholder="Task name e.g. Telegram Channel Join" />
+                <input id="taskReward" placeholder="Coins reward" type="number" />
+                <select id="taskType">
+                  <option value="telegram_join_channel">Telegram Channel Join</option>
+                  <option value="telegram_join_group">Telegram Group Join</option>
+                  <option value="youtube_key">YouTube Key</option>
+                  <option value="watch_ads">Watch Ads</option>
+                </select>
+                <button id="addTaskBtn" class="btn">Add Task</button>
+                <div id="adminTasksList" style="margin-top:8px;"></div>
+              </div>
+            </div>
+
+            <div style="width:320px;">
+              <div style="font-weight:800;">Withdrawals</div>
+              <div class="muted small">Approve / Reject user withdrawals</div>
+              <div id="adminWithdrawals" style="margin-top:8px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div style="font-weight:800;">Broadcast</div>
+          <div class="muted small">Send broadcast messages to users</div>
+          <div class="form-row">
+            <textarea id="broadcastMsg" placeholder="Type message..." style="flex:1;"></textarea>
+            <button id="broadcastBtn" class="btn">Broadcast</button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Overlay animation container (leaves/coins) -->
+<div class="overlay-anim" id="overlayAnim"></div>
+
+<!-- Firebase SDK (placeholder, include SDKs) -->
+<!-- IMPORTANT: Replace the firebaseConfig below with your project's config -->
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+
+<script>
+/*
+  CashHunt Single-file App
+  - Replace FIREBASE CONFIG with your own object below
+  - Replace CLOUD_FUNCTION_* URLs with your server-side endpoints to verify join via Telegram Bot API
+*/
+
+/* ===========================
+   CONFIG: Replace these values
+   =========================== */
+const firebaseConfig = {
+  apiKey: "AIzaSyAEQIANHqI4nGEWjWWq5MdSSIJA9f7GTGM",
+  authDomain: "cash-b6eff.firebaseapp.com",
+  projectId: "cash-b6eff",
+  storageBucket: "cash-b6eff.firebasestorage.app",
+  messagingSenderId: "492841689951",
+  appId: "1:492841689951:web:ca9cee9cb4e7a0d4c1ccea"
+};
+
+const CLOUD_FUNCTION_VERIFY_JOIN_URL = "https://YOUR_SERVER/verify_join"; // POST { chatId, userId, botToken, type: 'channel'|'group' }
+const CLOUD_FUNCTION_BROADCAST_URL = "https://YOUR_SERVER/broadcast";
+const CLOUD_FUNCTION_NOTIFY_URL = "https://YOUR_SERVER/notify_user";
+
+/* ===========================
+   Initialize Firebase
+   =========================== */
+if (!firebaseConfig || !firebaseConfig.apiKey) {
+  console.warn("Firebase config missing. Replace firebaseConfig in the code.");
+}
+// Initialize firebase app safely only if config present
+let db, auth;
+if (firebaseConfig && firebaseConfig.apiKey) {
+  firebase.initializeApp(firebaseConfig);
+  db = firebase.firestore();
+  auth = firebase.auth();
+}
+
+/* ===========================
+   App constants & defaults
+   =========================== */
+const DEFAULT_SETTINGS = {
+  farming_duration_minutes: 24 * 60, // 24 hours
+  farming_rate_coins_per_min: 100,
+  referral_reward_per_user: 50,
+  conversion_rate_coins_to_usd: 1000, // example: 1000 coins = 1 USD
+  spin_min: 50,
+  spin_max: 100,
+  scratch_min: 30,
+  scratch_max: 80,
+  daily_streak_rewards: [50,60,70,80,90,100,120] // 7-day
+};
+
+let appState = {
+  isTelegram: !!(window.Telegram && window.Telegram.WebApp),
+  telegramInitData: null,
+  user: null,           // { id, name, photo, coins, xp, level, lastFarmStart, farmState }
+  settings: DEFAULT_SETTINGS,
+  admin: null,
+  tasks: [],            // tasks loaded from Firestore
+  localOnly: false
+};
+
+/* ===========================
+   Utility helpers
+   =========================== */
+function $(id){ return document.getElementById(id); }
+function nowSec(){ return Math.floor(Date.now()/1000); }
+function fmtSeconds(s){
+  if(s<0) s=0;
+  let h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+}
+function randInt(min,max){ return Math.floor(Math.random()*(max-min+1))+min; }
+
+/* ===========================
+   LocalStorage + Firestore helper
+   - On load, try localStorage, then Firestore
+   - On update, write both
+   =========================== */
+const LS_KEY_PREFIX = 'cashhunt_user_';
+function lsGet(uid){
+  try{
+    const raw = localStorage.getItem(LS_KEY_PREFIX+uid);
+    return raw ? JSON.parse(raw) : null;
+  }catch(e){
+    return null;
+  }
+}
+function lsSet(uid,data){
+  try{
+    localStorage.setItem(LS_KEY_PREFIX+uid, JSON.stringify(data));
+  }catch(e){}
+}
+async function fetchUserFromFirestore(uid){
+  if(!db) return null;
+  try{
+    const doc = await db.collection('users').doc(uid).get();
+    if(doc.exists) return doc.data();
+    return null;
+  }catch(e){
+    console.error("fetchUserFromFirestore error",e);
+    return null;
+  }
+}
+async function saveUserToFirestore(uid,data){
+  if(!db) return;
+  try{
+    await db.collection('users').doc(uid).set(data, { merge:true });
+  }catch(e){
+    console.error("saveUserToFirestore error",e);
+  }
+}
+
+/* ===========================
+   App initialization
+   =========================== */
+async function init(){
+  // UI detection: show user panel only when inside Telegram mini webapp
+  if(appState.isTelegram){
+    $('userPanelArea').style.display = '';
+    $('adminPanelArea').style.display = 'none';
+    // Initialize Telegram WebApp if available
+    try{
+      const TG = window.Telegram.WebApp;
+      TG.expand(); // request expanded view
+      // fetch init data if any
+      appState.telegramInitData = TG.initData || null;
+    }catch(e){}
+    // Initialize user from Telegram or fallback to anonymous
+    await initUserFromTelegram();
+    await loadSettingsAndTasks();
+    syncUIFromUser();
+    startTimers();
+  }else{
+    // show admin panel in direct browser/mobile access
+    $('userPanelArea').style.display = 'none';
+    $('adminPanelArea').style.display = '';
+    bindAdminEvents();
+    await loadSettingsAndTasks();
+    populateAdmin();
+  }
+  bindCommonEvents();
+}
+
+/* ===========================
+   Init user - attempt:
+    1. Get Telegram WebApp user data
+    2. Use telegram user id as uid
+    3. Load from localStorage -> Firestore fallback
+   =========================== */
+async function initUserFromTelegram(){
+  let uid = 'guest_'+Math.floor(Math.random()*1000000);
+  let name = 'Guest';
+  let photo = '';
+  let tgUser = null;
+  if (appState.isTelegram){
+    try{
+      const TG = window.Telegram.WebApp;
+      tgUser = TG.initDataUnsafe && TG.initDataUnsafe.user ? TG.initDataUnsafe.user : null;
+      if(tgUser){
+        uid = String(tgUser.id);
+        name = (tgUser.first_name || '') + (tgUser.last_name ? ' ' + tgUser.last_name : '');
+        photo = tgUser.photo_url || '';
+      }
+    }catch(e){}
+  }
+
+  // Try localStorage first
+  const ls = lsGet(uid);
+  if(ls){
+    appState.user = ls;
+    appState.user.uid = uid;
+    console.log("Loaded user from localStorage",uid);
+  }else{
+    // Try Firestore
+    const fbUser = await fetchUserFromFirestore(uid);
+    if(fbUser){
+      appState.user = fbUser;
+      appState.user.uid = uid;
+      console.log("Loaded user from Firestore",uid);
+    }else{
+      // Create new user record (first time) - if name provided give 50 coins once
+      appState.user = {
+        uid,
+        name: name || 'Guest',
+        photo: photo || '',
+        coins: 0,
+        xp: 0,
+        level: 1,
+        createdAt: nowSec(),
+        farming: {
+          state: 'idle', // idle, farming, ready_to_claim
+          lastStart: null,
+          progressSec: 0
+        },
+        daily: {
+          streak: 0,
+          lastClaimDay: null
+        },
+        spin: { last: null }, // last timestamp when spin used
+        scratch: { last: null },
+        referrals: [],
+        tasksCompleted: {},
+        withdrawals: []
+      };
+      // If this is first time (and a Telegram user provided name), add 50 coins
+      if(tgUser && appState.user.coins===0){
+        appState.user.coins += 50;
+        // mark first-time promo so not repeated
+        appState.user.firstTimeBonus = true;
+        // Inform user later via UI
+      }
+      // Save initial
+      lsSet(uid, appState.user);
+      if(db) await saveUserToFirestore(uid, appState.user);
+      console.log("Created new user",uid);
+    }
+  }
+
+  // Update UI elements
+  $('displayName').innerText = appState.user.name || 'Guest';
+  $('profileName').innerText = appState.user.name || 'Guest';
+  $('profileCoins').innerText = appState.user.coins || 0;
+  $('profileLevel').innerText = appState.user.level || 1;
+  $('avatarEl').innerText = (appState.user.name || 'G')[0].toUpperCase();
+  $('profilePicBig').innerText = (appState.user.name || 'G')[0].toUpperCase();
+  $('userIdSmall').innerText = 'ID: ' + appState.user.uid;
+  // referral link:
+  const refLink = `http://t.me/CoinRushX_bot?start=${encodeURIComponent(appState.user.uid)}`;
+  $('referralLink').value = refLink;
+}
+
+/* ===========================
+   Load settings & tasks from Firestore (or use defaults)
+   =========================== */
+async function loadSettingsAndTasks(){
+  // Try to load settings from Firestore
+  if(db){
+    try{
+      const sDoc = await db.collection('app').doc('settings').get();
+      if(sDoc.exists){
+        const s = sDoc.data();
+        appState.settings = Object.assign({}, DEFAULT_SETTINGS, s);
+      }else{
+        // Save defaults if absent
+        await db.collection('app').doc('settings').set(DEFAULT_SETTINGS);
+        appState.settings = DEFAULT_SETTINGS;
+      }
+      // Load tasks
+      const tasksSnap = await db.collection('tasks').orderBy('createdAt','desc').get();
+      appState.tasks = [];
+      tasksSnap.forEach(d => { const t = d.data(); t.id = d.id; appState.tasks.push(t); });
+    }catch(e){
+      console.warn("loadSettingsAndTasks error or offline:", e);
+      // fallback to defaults
+      appState.settings = DEFAULT_SETTINGS;
+      appState.tasks = [];
+      appState.localOnly = true;
+    }
+  }else{
+    appState.settings = DEFAULT_SETTINGS;
+    appState.tasks = [];
+    appState.localOnly = true;
+  }
+
+  // Update UI with settings
+  $('settingDurationText').innerText = `${appState.settings.farming_duration_minutes/60}h`;
+  $('settingRateText').innerText = `${appState.settings.farming_rate_coins_per_min}`;
+  // Render tasks
+  renderTasksUI();
+}
+
+/* ===========================
+   Render tasks (user side) & admin tasks list
+   =========================== */
+function renderTasksUI(){
+  const out = $('tasksList');
+  out.innerHTML = '';
+  const adminList = $('adminTasksList');
+  if(adminList) adminList.innerHTML = '';
+  if(appState.tasks.length===0){
+    out.innerHTML = `<div class="task"><div class="muted">No tasks right now (admin controls)</div></div>`;
+  }else{
+    appState.tasks.forEach(task => {
+      // User-side entry
+      const row = document.createElement('div');
+      row.className = 'task';
+      const title = document.createElement('div');
+      title.innerHTML = `<div style="font-weight:800">${task.name}</div><div class="muted small">${task.type} • Reward: ${task.reward} coins</div>`;
+      const actions = document.createElement('div');
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.innerText = 'Do Task';
+      btn.onclick = async ()=> {
+        await handlePerformTask(task);
+      };
+      actions.appendChild(btn);
+      row.appendChild(title);
+      row.appendChild(actions);
+      out.appendChild(row);
+
+      // Admin list
+      if(adminList){
+        const aRow = document.createElement('div');
+        aRow.style.display='flex'; aRow.style.justifyContent='space-between'; aRow.style.alignItems='center'; aRow.style.marginTop='6px';
+        aRow.innerHTML = `<div><strong>${task.name}</strong> <span class="small muted">(${task.type})</span></div>`;
+        const del = document.createElement('button'); del.className='btn ghost'; del.innerText='Remove';
+        del.onclick = async ()=> {
+          if(confirm('Remove task?')) await adminRemoveTask(task.id);
+        };
+        aRow.appendChild(del);
+        adminList.appendChild(aRow);
+      }
+    });
+  }
+}
+
+/* ===========================
+   Perform a task (user)
+   - For telegram join tasks we call server endpoint to verify
+   - For youtube_key check the input value against admin provided key
+   - For watch_ads: placeholder (simulate)
+   - Admin must set reward and details in task object
+   =========================== */
+async function handlePerformTask(task){
+  try{
+    if(appState.user.tasksCompleted && appState.user.tasksCompleted[task.id]) {
+      alert("You already completed this task.");
+      return;
+    }
+    // Different types
+    if(task.type === 'youtube_key'){
+      const key = prompt("Enter the YouTube KEY provided by admin:");
+      if(!key) return;
+      if(key.trim() === (task.key || '').trim()){
+        await rewardUserCoins(task.reward, `YT Task: ${task.name}`);
+        markTaskCompleted(task.id);
+        alert('YouTube task verified! Coins added.');
+      }else{
+        alert("Incorrect key.");
+      }
+    }else if(task.type === 'telegram_join_channel' || task.type === 'telegram_join_group'){
+      // For security, client calls a server endpoint which uses Bot token to call getChatMember
+      // Provide user to open channel link or ensure they have joined; then we'll call server to verify
+      const chatId = task.chatId || prompt("Enter channel/group username or id to verify (admin-provided expected)");
+      if(!chatId){
+        alert('No chat id available.');
+        return;
+      }
+      // POST to CLOUD_FUNCTION_VERIFY_JOIN_URL
+      if(!CLOUD_FUNCTION_VERIFY_JOIN_URL){
+        alert('Server verify URL not configured. Admin must set CLOUD_FUNCTION_VERIFY_JOIN_URL.');
+        return;
+      }
+      const payload = { chatId, userId: appState.user.uid, type: task.type==='telegram_join_channel' ? 'channel' : 'group' };
+      // Show loading
+      const res = await fetch(CLOUD_FUNCTION_VERIFY_JOIN_URL, {
+        method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(payload)
+      });
+      if(res.ok){
+        const j = await res.json();
+        if(j.joined){
+          await rewardUserCoins(task.reward, `Telegram join: ${task.name}`);
+          markTaskCompleted(task.id);
+          alert('Join verified! Coins added.');
+        }else{
+          alert('Verification failed: user not a member.');
+        }
+      }else{
+        alert('Server verification failed.');
+      }
+    }else if(task.type === 'watch_ads'){
+      // Placeholder: simulate watching an ad
+      if(confirm('Simulate watching ad now?')){
+        await new Promise(r => setTimeout(r,2000));
+        await rewardUserCoins(task.reward, `Ad watched: ${task.name}`);
+        markTaskCompleted(task.id);
+        alert('Ad watched — reward added!');
+      }
+    }else{
+      alert('Unknown task type.');
+    }
+  }catch(e){
+    console.error(e);
+    alert('Error performing task.');
+  }
+}
+
+/* mark task completed locally and in firestore */
+async function markTaskCompleted(taskId){
+  if(!appState.user.tasksCompleted) appState.user.tasksCompleted = {};
+  appState.user.tasksCompleted[taskId] = nowSec();
+  lsSet(appState.user.uid, appState.user);
+  if(db) await saveUserToFirestore(appState.user.uid, { tasksCompleted: appState.user.tasksCompleted });
+  renderTasksUI();
+}
+
+/* reward user coins */
+async function rewardUserCoins(amount, reason){
+  appState.user.coins = (appState.user.coins||0) + Number(amount||0);
+  // simple XP logic
+  appState.user.xp = (appState.user.xp||0) + Math.floor(amount/2);
+  checkLevelUp();
+  // persist
+  lsSet(appState.user.uid, appState.user);
+  if(db) await saveUserToFirestore(appState.user.uid, { coins: appState.user.coins, xp: appState.user.xp });
+  syncUIFromUser();
+  // Optionally notify server to send a Telegram message
+  notifyUser(`You earned ${amount} coins. Reason: ${reason}`);
+}
+
+/* Notify user via server (placeholder) */
+async function notifyUser(message){
+  if(!CLOUD_FUNCTION_NOTIFY_URL) return;
+  try{
+    await fetch(CLOUD_FUNCTION_NOTIFY_URL, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ userId: appState.user.uid, message })
+    });
+  }catch(e){}
+}
+
+/* check and display level-up */
+function checkLevelUp(){
+  const xp = appState.user.xp || 0;
+  const lvl = Math.floor(Math.sqrt(xp/100)) + 1;
+  if(lvl > (appState.user.level || 1)){
+    appState.user.level = lvl;
+    // show popup + confetti
+    showLevelUp(lvl);
+  }
+}
+
+/* show level up popup */
+function showLevelUp(lvl){
+  const popup = $('levelPopup');
+  $('levelPopupText').innerText = `You reached level ${lvl}!`;
+  popup.style.display = 'block';
+  setTimeout(()=> popup.style.display='none', 3500);
+}
+
+/* ===========================
+   Farming logic
+   - Start Farming: disabled until last reward claimed (claimFarmBtn)
+   - When starting show leaf/coin falling animation
+   - Farming duration & rate come from settings
+   - After duration complete, farming state becomes ready_to_claim -> claim btn enabled
+   =========================== */
+
+function bindCommonEvents(){
+  // Tabs
+  document.querySelectorAll('.tab').forEach(t=>{
+    t.addEventListener('click', ()=>{
+      document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+      t.classList.add('active');
+      const tab = t.getAttribute('data-tab');
+      $('tasksTabContent').style.display = tab==='tasks' ? '' : 'none';
+      $('spinTabContent').style.display = tab==='spin' ? '' : 'none';
+      $('scratchTabContent').style.display = tab==='scratch' ? '' : 'none';
+    });
+  });
+
+  // Farming buttons
+  $('startFarmBtn').addEventListener('click', startFarming);
+  $('claimFarmBtn').addEventListener('click', claimFarming);
+
+  // spin & scratch
+  $('spinBtn').addEventListener('click', doSpin);
+  $('scratchBtn').addEventListener('click', doScratch);
+
+  // daily check
+  $('dailyCheckBtn').addEventListener('click', doDailyCheck);
+
+  // referral UI is readonly
+
+  // convert & withdraw
+  $('convertBtn').addEventListener('click', convertCoins);
+  $('withdrawBtn').addEventListener('click', requestWithdrawal);
+
+  // YouTube task UI
+  $('ytClaimBtn').addEventListener('click', async ()=>{
+    const val = $('ytKeyInput').value.trim();
+    if(!val) { alert('Enter key'); return; }
+    // Check tasks for one with type youtube_key and reward key set
+    const t = appState.tasks.find(x=>x.type==='youtube_key');
+    if(!t || (t.key !== val)){
+      alert('Wrong key or no YouTube task set.');
+      return;
+    }
+    await rewardUserCoins(t.reward, 'YouTube key');
+    markTaskCompleted(t.id);
+    alert('YouTube key accepted!');
+  });
+}
+
+/* start farming */
+async function startFarming(){
+  // Start button disabled until reward claimed per your rule:
+  // Interpreting: you cannot start a new farming session while another session is active or not claimed.
+  if(appState.user.farming && appState.user.farming.state === 'farming'){
+    if(confirm('Farming already active. Restart? This will reset progress.')){
+      // reset
+      appState.user.farming.lastStart = nowSec();
+      appState.user.farming.progressSec = 0;
+      lsSet(appState.user.uid, appState.user);
+    } else return;
+  }else if(appState.user.farming && appState.user.farming.state === 'ready_to_claim'){
+    alert('Claim previous farming reward first.');
+    return;
+  }else{
+    // Start farming
+    appState.user.farming = appState.user.farming || {};
+    appState.user.farming.state = 'farming';
+    appState.user.farming.lastStart = nowSec();
+    appState.user.farming.progressSec = 0;
+    lsSet(appState.user.uid, appState.user);
+    if(db) await saveUserToFirestore(appState.user.uid, { farming: appState.user.farming });
+  }
+
+  // Start leaf/coin animation
+  startLeafAnimation();
+
+  // disable start, claim disabled until ready
+  $('startFarmBtn').disabled = true;
+  $('claimFarmBtn').disabled = true;
+}
+
+/* Claim farming rewards */
+async function claimFarming(){
+  if(!appState.user.farming || appState.user.farming.state !== 'ready_to_claim'){
+    alert('No farming reward to claim yet.');
+    return;
+  }
+  // Calculate reward: rate_per_min * duration_mins
+  const durationMins = appState.settings.farming_duration_minutes;
+  const rate = appState.settings.farming_rate_coins_per_min;
+  const reward = Number(rate) * Number(durationMins);
+  // Add to user
+  await rewardUserCoins(reward, 'Auto Farming Claim');
+  // Reset farming
+  appState.user.farming.state = 'idle';
+  appState.user.farming.lastStart = null;
+  appState.user.farming.progressSec = 0;
+  lsSet(appState.user.uid, appState.user);
+  if(db) await saveUserToFirestore(appState.user.uid, { farming: appState.user.farming });
+  // Stop animation
+  stopLeafAnimation();
+  $('claimFarmBtn').disabled = true;
+  $('startFarmBtn').disabled = false;
+}
+
+/* Farming timer loop to update progress bar & detect reward ready */
+let farmingTimerInterval = null;
+function startTimers(){
+  if(farmingTimerInterval) clearInterval(farmingTimerInterval);
+  farmingTimerInterval = setInterval(() => {
+    updateFarmingProgress();
+    updateSpinScratchTimers();
+    updateDailyUI();
+  }, 1000);
+}
+
+/* Update farming progress based on lastStart & duration */
+function updateFarmingProgress(){
+  const farm = appState.user && appState.user.farming;
+  const progressEl = $('farmProgress');
+  const timeLeftEl = $('farmTimeLeft');
+  if(!farm || farm.state === 'idle'){
+    progressEl.style.width = '0%';
+    timeLeftEl.innerText = '00:00:00';
+    $('claimFarmBtn').disabled = true;
+    $('startFarmBtn').disabled = false;
+    return;
+  }
+  if(farm.state === 'farming'){
+    const start = farm.lastStart || nowSec();
+    const elapsed = nowSec() - start;
+    const total = Number(appState.settings.farming_duration_minutes) * 60;
+    const pct = Math.min(100, Math.floor((elapsed/total)*100));
+    progressEl.style.width = pct + '%';
+    const leftSec = total - elapsed;
+    timeLeftEl.innerText = fmtSeconds(leftSec);
+    $('startFarmBtn').disabled = true;
+    $('claimFarmBtn').disabled = true;
+    // If elapsed >= total set to ready_to_claim
+    if(elapsed >= total){
+      appState.user.farming.state = 'ready_to_claim';
+      lsSet(appState.user.uid, appState.user);
+      if(db) saveUserToFirestore(appState.user.uid, { farming: appState.user.farming });
+      $('claimFarmBtn').disabled = false;
+      // Stop animation now that farming completed
+      stopLeafAnimation();
+    }
+  }else if(farm.state === 'ready_to_claim'){
+    progressEl.style.width = '100%';
+    timeLeftEl.innerText = '00:00:00';
+    $('claimFarmBtn').disabled = false;
+    $('startFarmBtn').disabled = true; // per your rule: Start disabled until reward claimed
+  }
+}
+
+/* Leaf/coin falling animation */
+let leafInterval = null;
+function startLeafAnimation(){
+  const container = $('overlayAnim');
+  container.innerHTML = '';
+  // create multiple leaf elements periodically
+  leafInterval = setInterval(() => {
+    const el = document.createElement('div');
+    el.className = 'leaf';
+    // randomly choose emoji
+    const emoji = Math.random() > 0.4 ? '🍂' : '🍁';
+    // 20% chance coin
+    const symbol = Math.random() > 0.85 ? '🪙' : emoji;
+    el.innerText = symbol;
+    // random left position
+    el.style.left = (Math.random()*100) + 'vw';
+    el.style.fontSize = (14 + Math.random()*20) + 'px';
+    el.style.animationDuration = (3 + Math.random()*3) + 's';
+    container.appendChild(el);
+    // remove after animation
+    setTimeout(()=> {
+      if(el && el.parentNode) el.parentNode.removeChild(el);
+    }, 7000);
+  }, 350);
+}
+function stopLeafAnimation(){
+  if(leafInterval) clearInterval(leafInterval);
+  // clear container
+  const container = $('overlayAnim');
+  container.innerHTML = '';
+}
+
+/* ===========================
+   Spin & Scratch implementations
+   - Use settings to determine ranges
+   - 24h cooldowns
+   =========================== */
+async function doSpin(){
+  const last = appState.user.spin.last || 0;
+  if(nowSec() - last < 24*3600){
+    alert('Spin available once per 24 hours.');
+    return;
+  }
+  const amount = randInt(appState.settings.spin_min, appState.settings.spin_max);
+  await rewardUserCoins(amount, 'Daily Spin');
+  appState.user.spin.last = nowSec();
+  lsSet(appState.user.uid, appState.user);
+  if(db) saveUserToFirestore(appState.user.uid, { spin: appState.user.spin });
+  $('spinResult').innerText = `${amount} coins`;
+  updateSpinScratchTimers();
+}
+
+async function doScratch(){
+  const last = appState.user.scratch.last || 0;
+  if(nowSec() - last < 24*3600){
+    alert('Scratch available once per 24 hours.');
+    return;
+  }
+  const amount = randInt(appState.settings.scratch_min, appState.settings.scratch_max);
+  await rewardUserCoins(amount, 'Daily Scratch');
+  appState.user.scratch.last = nowSec();
+  lsSet(appState.user.uid, appState.user);
+  if(db) saveUserToFirestore(appState.user.uid, { scratch: appState.user.scratch });
+  $('scratchResult').innerText = `${amount} coins`;
+  updateSpinScratchTimers();
+}
+
+function updateSpinScratchTimers(){
+  const spinLast = appState.user.spin.last || 0;
+  const spinRemaining = Math.max(0, 24*3600 - (nowSec() - spinLast));
+  $('spinTimer').innerText = spinLast ? `Next spin in: ${fmtSeconds(spinRemaining)}` : 'Spin ready!';
+  const scratchLast = appState.user.scratch.last || 0;
+  const scratchRemaining = Math.max(0, 24*3600 - (nowSec() - scratchLast));
+  $('scratchTimer').innerText = scratchLast ? `Next scratch in: ${fmtSeconds(scratchRemaining)}` : 'Scratch ready!';
+}
+
+/* ===========================
+   Daily check logic (7-day cycle)
+   =========================== */
+async function doDailyCheck(){
+  const lastDay = appState.user.daily.lastClaimDay || 0;
+  const todayDay = new Date().toISOString().slice(0,10);
+  if(lastDay === todayDay){
+    alert('You already claimed today.');
+    return;
+  }
+  // Determine streak
+  const yesterday = new Date(Date.now() - 24*3600*1000).toISOString().slice(0,10);
+  if(appState.user.daily.lastClaimDay === yesterday){
+    appState.user.daily.streak = (appState.user.daily.streak || 0) + 1;
+    if(appState.user.daily.streak > 7) appState.user.daily.streak = 1;
+  }else{
+    appState.user.daily.streak = 1;
+  }
+  const idx = Math.max(0, (appState.user.daily.streak - 1));
+  const reward = appState.settings.daily_streak_rewards[idx] || appState.settings.daily_streak_rewards[0];
+  await rewardUserCoins(reward, 'Daily Check');
+  appState.user.daily.lastClaimDay = todayDay;
+  lsSet(appState.user.uid, appState.user);
+  if(db) saveUserToFirestore(appState.user.uid, { daily: appState.user.daily });
+  $('dailyStreak').innerText = `Streak: ${appState.user.daily.streak} / 7`;
+  updateDailyUI();
+}
+
+/* update daily UI */
+function updateDailyUI(){
+  $('profileCoins').innerText = appState.user.coins || 0;
+  $('totalCoins').innerText = `${appState.user.coins || 0} 🪙`;
+  $('dailyStreak').innerText = `Streak: ${appState.user.daily.streak || 0} / 7`;
+}
+
+/* ===========================
+   Referral & Withdrawal simplified
+   =========================== */
+async function convertCoins(){
+  const coins = Number($('exchangeAmount').value || 0);
+  if(coins <= 0 || coins > (appState.user.coins || 0)){
+    alert('Enter valid coin amount.');
+    return;
+  }
+  const to = $('exchangeTo').value;
+  const rate = Number(appState.settings.conversion_rate_coins_to_usd || 1000);
+  const amountUsd = (coins / rate).toFixed(2);
+  if(confirm(`Convert ${coins} coins to ${amountUsd} ${to}?`)){
+    appState.user.coins -= coins;
+    // record conversion total for profile
+    appState.user.totalExchanged = (appState.user.totalExchanged || 0) + Number(amountUsd);
+    lsSet(appState.user.uid, appState.user);
+    if(db) await saveUserToFirestore(appState.user.uid, { coins: appState.user.coins, totalExchanged: appState.user.totalExchanged });
+    syncUIFromUser();
+    alert(`Converted. ${amountUsd} ${to} added to your balance (withdraw to request actual transfer).`);
+  }
+}
+
+/* Request withdrawal */
+async function requestWithdrawal(){
+  const amount = prompt("Enter withdrawal amount (USD/USDT):");
+  if(!amount || Number(amount) <= 0) return;
+  const method = prompt("Enter withdrawal method (PayPal/bank/esewa/USDT wallet):", "PayPal");
+  if(!method) return;
+  // Create withdrawal request object
+  const w = {
+    id: 'wd_' + Math.random().toString(36).slice(2,9),
+    amount: Number(amount),
+    method,
+    status:'Pending',
+    requestedAt: nowSec()
+  };
+  appState.user.withdrawals = appState.user.withdrawals || [];
+  appState.user.withdrawals.push(w);
+  lsSet(appState.user.uid, appState.user);
+  if(db) await saveUserToFirestore(appState.user.uid, { withdrawals: appState.user.withdrawals });
+  // Show in UI
+  renderWithdrawHistory();
+  // Notify admin (server) if configured
+  if(CLOUD_FUNCTION_NOTIFY_URL){
+    try{
+      await fetch(CLOUD_FUNCTION_NOTIFY_URL, {
+        method:'POST', headers:{ 'Content-Type':'application/json' },
+        body: JSON.stringify({ type:'withdrawal_request', userId: appState.user.uid, withdrawal: w })
+      });
+    }catch(e){}
+  }
+  alert('Withdrawal requested. Admin will review.');
+}
+
+/* Render withdrawal history */
+function renderWithdrawHistory(){
+  const el = $('withdrawHistory');
+  el.innerHTML = '';
+  const arr = appState.user.withdrawals || [];
+  if(arr.length===0) { el.innerHTML = '<div class="muted small">No withdrawals</div>'; return; }
+  arr.slice().reverse().forEach(w => {
+    const d = document.createElement('div');
+    d.className = 'small';
+    d.style.marginTop='6px';
+    d.innerHTML = `<strong>${w.amount} ${w.method}</strong> • ${w.status} • <span class="muted small">${new Date(w.requestedAt*1000).toLocaleString()}</span>`;
+    el.appendChild(d);
+  });
+}
+
+/* ===========================
+   Admin panel functions (browser-only)
+   - Basic (client) login using the provided credential check
+   - Admin can add/remove tasks, change settings, approve/reject withdrawals
+   =========================== */
+function bindAdminEvents(){
+  $('adminLoginBtn').addEventListener('click', adminLogin);
+  $('saveSettingsBtn').addEventListener('click', saveAdminSettings);
+  $('addTaskBtn').addEventListener('click', adminAddTask);
+  $('broadcastBtn').addEventListener('click', adminBroadcast);
+}
+
+async function adminLogin(){
+  const email = $('adminEmail').value.trim();
+  const pass = $('adminPassword').value;
+  if(!email || !pass){ alert('Enter credentials'); return; }
+  // For demo we check against provided email/password
+  if(email === 'alexzender2060@gmail.com' && pass === 'alex@2060'){
+    appState.admin = { email };
+    $('adminLogin').style.display='none';
+    $('adminControls').style.display='';
+    // Load settings into admin UI
+    $('adminDuration').value = appState.settings.farming_duration_minutes;
+    $('adminRate').value = appState.settings.farming_rate_coins_per_min;
+    // load tasks and withdrawals
+    populateAdmin();
+  }else{
+    alert('Invalid credentials.');
+  }
+}
+
+/* Save admin settings to Firestore */
+async function saveAdminSettings(){
+  const duration = Number($('adminDuration').value || 0);
+  const rate = Number($('adminRate').value || 0);
+  appState.settings.farming_duration_minutes = duration;
+  appState.settings.farming_rate_coins_per_min = rate;
+  // persist
+  if(db){
+    await db.collection('app').doc('settings').set(appState.settings, { merge:true });
+  }
+  alert('Settings saved.');
+  $('settingDurationText').innerText = `${duration/60}h`;
+  $('settingRateText').innerText = `${rate}`;
+}
+
+/* Admin add task */
+async function adminAddTask(){
+  const name = $('taskName').value.trim();
+  const reward = Number($('taskReward').value || 0);
+  const type = $('taskType').value;
+  if(!name || reward<=0){ alert('Enter name and reward'); return; }
+  const taskObj = {
+    name, reward, type, createdAt: nowSec()
+  };
+  // Save to Firestore or local
+  if(db){
+    const doc = await db.collection('tasks').add(taskObj);
+    taskObj.id = doc.id;
+  }else{
+    taskObj.id = 'lt_' + Math.random().toString(36).slice(2,9);
+    appState.tasks.push(taskObj);
+  }
+  // re-render
+  await loadSettingsAndTasks();
+  alert('Task added.');
+}
+
+/* Admin remove task */
+async function adminRemoveTask(taskId){
+  if(!taskId) return;
+  if(db){
+    await db.collection('tasks').doc(taskId).delete();
+  }else{
+    appState.tasks = appState.tasks.filter(x=>x.id!==taskId);
+  }
+  renderTasksUI();
+}
+
+/* Admin populate UI */
+async function populateAdmin(){
+  // tasks
+  renderTasksUI();
+  // withdrawals queue - query firestore users where withdrawals contains pending OR a separate collection 'withdrawals' recommended
+  if(db){
+    // For performance, you should keep withdrawals in a dedicated collection
+    const q = await db.collectionGroup('users').get().catch(()=>null);
+  }
+  // For demo, we'll peek at all users collection and show their withdrawals
+  const adminWithdrawDiv = $('adminWithdrawals');
+  adminWithdrawDiv.innerHTML = '';
+  if(db){
+    try{
+      const usersSnap = await db.collection('users').get();
+      usersSnap.forEach(doc=>{
+        const u = doc.data();
+        const uid = doc.id;
+        (u.withdrawals||[]).forEach(w=>{
+          if(w.status === 'Pending'){
+            const card = document.createElement('div');
+            card.style.display='flex'; card.style.justifyContent='space-between'; card.style.alignItems='center'; card.style.marginTop='8px';
+            card.innerHTML = `<div><strong>${u.name || uid}</strong><div class="small muted">${w.amount} • ${w.method}</div></div>`;
+            const actions = document.createElement('div');
+            const approve = document.createElement('button'); approve.className='btn'; approve.innerText='Approve';
+            approve.onclick = async ()=> { await adminChangeWithdrawalStatus(uid, w.id, 'Approved'); card.remove(); };
+            const reject = document.createElement('button'); reject.className='btn ghost'; reject.style.marginLeft='6px'; reject.innerText='Reject';
+            reject.onclick = async ()=> { await adminChangeWithdrawalStatus(uid, w.id, 'Rejected'); card.remove(); };
+            actions.appendChild(approve); actions.appendChild(reject);
+            card.appendChild(actions);
+            adminWithdrawDiv.appendChild(card);
+          }
+        });
+      });
+    }catch(e){ console.warn('populateAdmin withdrawals error',e); }
+  }
+}
+
+/* Admin change withdrawal status */
+async function adminChangeWithdrawalStatus(uid, withdrawalId, status){
+  // update in Firestore
+  if(!db) return;
+  try{
+    const docRef = db.collection('users').doc(uid);
+    const doc = await docRef.get();
+    if(!doc.exists) return alert('User not found');
+    const userObj = doc.data();
+    const w = (userObj.withdrawals||[]).find(x=>x.id===withdrawalId);
+    if(!w) return alert('Withdrawal not found');
+    w.status = status;
+    w.processedAt = nowSec();
+    await docRef.set({ withdrawals: userObj.withdrawals }, { merge:true });
+    // notify user
+    if(CLOUD_FUNCTION_NOTIFY_URL){
+      try{
+        await fetch(CLOUD_FUNCTION_NOTIFY_URL, {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ userId: uid, message: `Your withdrawal ${withdrawalId} has been ${status}.` })
+        });
+      }catch(e){}
+    }
+    alert('Withdrawal status updated.');
+  }catch(e){ console.error(e); alert('Error updating withdrawal'); }
+}
+
+/* Admin broadcast (server call expected) */
+async function adminBroadcast(){
+  const msg = $('broadcastMsg').value.trim();
+  if(!msg) return;
+  if(!CLOUD_FUNCTION_BROADCAST_URL){
+    alert('Broadcast server URL not configured.');
+    return;
+  }
+  try{
+    await fetch(CLOUD_FUNCTION_BROADCAST_URL, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ message: msg })
+    });
+    alert('Broadcast triggered.');
+  }catch(e){
+    alert('Broadcast failed.');
+  }
+}
+
+/* ===========================
+   Sync UI from appState.user
+   =========================== */
+function syncUIFromUser(){
+  $('displayName').innerText = appState.user.name || 'Guest';
+  $('profileName').innerText = appState.user.name || 'Guest';
+  $('avatarEl').innerText = (appState.user.name||'G')[0].toUpperCase();
+  $('profilePicBig').innerText = (appState.user.name||'G')[0].toUpperCase();
+  $('profileCoins').innerText = appState.user.coins || 0;
+  $('profileLevel').innerText = appState.user.level || 1;
+  $('totalCoins').innerText = `${appState.user.coins || 0} 🪙`;
+  renderWithdrawHistory();
+}
+
+/* ===========================
+   Firestore security rules (sample comments)
+   - IMPORTANT: adapt and deploy in Firestore rules panel
+   ===========================
+   match /databases/{database}/documents {
+     // Users: only user or admins can read/write their own doc
+     match /users/{userId} {
+       allow read: if request.auth.uid == userId || isAdmin();
+       allow write: if request.auth.uid == userId || isAdmin();
+     }
+     match /app/settings { allow read: if true; allow write: if isAdmin(); }
+     match /tasks/{taskId} { allow read: if true; allow write: if isAdmin(); }
+     function isAdmin() {
+       return request.auth != null && request.auth.token.email == 'alexzender2060@gmail.com';
+     }
+   }
+   =========================== */
+
+/* Initialize app */
+init();
+
+</script>
+</body>
+</html>
